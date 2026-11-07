@@ -1,0 +1,30 @@
+# Python / IDE
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+.idea/
+.vscode/
+
+# Jupyter Notebooks
+.ipynb_checkpoints
+
+# Ultralytics / YOLO local logs & runs
+runs/
+*.log
+
+# Weights & Models (Quản lý bằng DVC hoặc lưu riêng)
+models/*.pt
+models/*.onnx
+*.weights
+
+# Datasets (Quản lý bằng DVC, không đẩy ảnh thô lên Git)
+dataset/
+data/
+data.zip
+
+# DVC local files
+.dvc/tmp/
+.dvc/cache/
