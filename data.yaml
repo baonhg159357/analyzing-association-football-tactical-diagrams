@@ -1,0 +1,13 @@
+# Đường dẫn gốc tới bộ dataset synthetic
+path: dataset/synthetic
+
+# Đường dẫn tương đối tới thư mục ảnh train và val
+train: images/train
+val: images/val
+
+# Số lượng class
+nc: 1
+
+# Danh sách tên class
+names:
+  0: player_node
