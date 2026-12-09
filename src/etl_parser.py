@@ -1,101 +1,127 @@
-import os
 import json
-from generate_dataset import TacticsDatasetGenerator
+from pathlib import Path
+from typing import Dict, Any, List, Tuple
 
-class StatsBombETL:
-    def __init__(self, raw_lineups_dir="dataset/raw/open-data-master/data/lineups", output_dir="dataset/synthetic"):
-        self.raw_lineups_dir = raw_lineups_dir
-        self.generator = TacticsDatasetGenerator(output_dir=output_dir)
-        
-        # Dictionary ánh xạ tên vị trí chuẩn của StatsBomb sang tọa độ (x, y) % trên sân
-        # Gốc tọa độ (0,0) ở góc trên bên trái, (100,100) ở góc dưới bên phải
-        self.position_mapping = {
-            "Goalkeeper": (50, 90),
-            "Right Back": (80, 75),
-            "Right Center Back": (65, 75),
-            "Center Back": (50, 75),
-            "Left Center Back": (35, 75),
-            "Left Back": (20, 75),
-            "Right Wing Back": (85, 60),
-            "Left Wing Back": (15, 60),
-            "Right Defensive Midfield": (65, 60),
-            "Central Defensive Midfield": (50, 60),
-            "Left Defensive Midfield": (35, 60),
-            "Right Midfield": (80, 50),
-            "Right Center Midfield": (65, 50),
-            "Central Midfield": (50, 50),
-            "Left Center Midfield": (35, 50),
-            "Left Midfield": (20, 50),
-            "Right Attacking Midfield": (65, 35),
-            "Center Attacking Midfield": (50, 35),
-            "Left Attacking Midfield": (35, 35),
-            "Right Wing": (85, 25),
-            "Left Wing": (15, 25),
-            "Right Center Forward": (60, 20),
-            "Striker": (50, 20),
-            "Center Forward": (50, 20),
-            "Left Center Forward": (40, 20),
-        }
 
-    def get_starting_xi_position(self, player_positions):
-        """Lọc ra tên vị trí trong đội hình xuất phát (Starting XI)"""
-        for pos in player_positions:
-            if pos.get("start_reason") == "Starting XI":
-                return pos.get("position")
-        return None
+# Ánh xạ tên vị trí StatsBomb -> (tuyến chuẩn hóa, vai trò rút gọn)
+POSITION_MAPPING: Dict[str, Tuple[str, str]] = {
+    "Goalkeeper": ("GK", "GK"),
+    "Right Back": ("DEF", "RB"),
+    "Right Center Back": ("DEF", "CB"),
+    "Center Back": ("DEF", "CB"),
+    "Left Center Back": ("DEF", "CB"),
+    "Left Back": ("DEF", "LB"),
+    "Right Wing Back": ("DEF", "RWB"),
+    "Left Wing Back": ("DEF", "LWB"),
+    "Right Defensive Midfielder": ("MID", "CDM"),
+    "Center Defensive Midfielder": ("MID", "CDM"),
+    "Left Defensive Midfielder": ("MID", "CDM"),
+    "Right Center Midfielder": ("MID", "CM"),
+    "Center Midfielder": ("MID", "CM"),
+    "Left Center Midfielder": ("MID", "CM"),
+    "Right Midfielder": ("MID", "RM"),
+    "Left Midfielder": ("MID", "LM"),
+    "Center Attacking Midfielder": ("MID", "CAM"),
+    "Right Attacking Midfielder": ("MID", "CAM"),
+    "Left Attacking Midfielder": ("MID", "CAM"),
+    "Right Wing": ("FWD", "RW"),
+    "Right Center Forward": ("FWD", "ST"),
+    "Striker": ("FWD", "ST"),
+    "Left Center Forward": ("FWD", "ST"),
+    "Left Wing": ("FWD", "LW"),
+}
 
-    def process_all_lineups(self):
-        """Quét toàn bộ file JSON lineup, trích xuất và sinh dataset tự động hàng loạt"""
-        if not os.path.exists(self.raw_lineups_dir):
-            print(f"Thư mục {self.raw_lineups_dir} không tồn tại. Hãy đảm bảo đã chạy script tải dữ liệu thô.")
-            return
 
-        json_files = [f for f in os.listdir(self.raw_lineups_dir) if f.endswith('.json')]
-        print(f"Tìm thấy {len(json_files)} file lineup trận đấu. Bắt đầu xử lý ETL...")
+def map_statsbomb_position(position_name: str) -> Tuple[str, str]:
+    """Chuẩn hóa vị trí StatsBomb về (line, role)."""
+    if position_name in POSITION_MAPPING:
+        return POSITION_MAPPING[position_name]
+    lower = (position_name or "").lower()
+    if "goal" in lower or "gk" in lower:
+        return ("GK", "GK")
+    if "back" in lower or "defender" in lower:
+        return ("DEF", "CB")
+    if "mid" in lower:
+        return ("MID", "CM")
+    if "wing" in lower or "forward" in lower or "striker" in lower:
+        return ("FWD", "ST")
+    return ("MID", "CM")
 
-        success_count = 0
-        for file_name in json_files:
-            file_path = os.path.join(self.raw_lineups_dir, file_name)
-            match_id = file_name.split('.')[0]
-            
-            try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    teams_lineups = json.load(f)
-                
-                # Mỗi file lineup thường chứa dữ liệu của các đội trong trận
-                for team_idx, team_data in enumerate(teams_lineups):
-                    team_name = team_data.get("team_name", "Unknown")
-                    players = team_data.get("lineup", [])
-                    
-                    formatted_players = []
-                    for player in players:
-                        pos_name = self.get_starting_xi_position(player.get("positions", []))
-                        if pos_name and pos_name in self.position_mapping:
-                            x, y = self.position_mapping[pos_name]
-                            # Lấy tên họ (từ cuối) hoặc tên đầy đủ gọn gàng để hiển thị
-                            short_name = player.get("player_name", "Player").split()[-1]
-                            formatted_players.append({
-                                'name': short_name,
-                                'number': player.get("jersey_number", 0),
-                                'x': x,
-                                'y': y
-                            })
-                    
-                    # Nếu thu thập đủ từ 11 cầu thủ xuất phát trở lên, tiến hành render ảnh sơ đồ
-                    if len(formatted_players) >= 11:
-                        sample_id = f"{match_id}_t{team_idx}"
-                        # Gọi generator để tạo ảnh và nhãn YOLO tương ứng
-                        self.generator.generate_sample(
-                            sample_id=sample_id, 
-                            formation_name="starting_xi", 
-                            players_data=formatted_players[:11]
-                        )
-                        success_count += 1
-            except Exception as e:
-                print(f"Lỗi khi xử lý file {file_name}: {e}")
-                
-        print(f"Hoàn thành! Đã sinh thành công {success_count} mẫu sơ đồ chiến thuật thực tế vào thư mục dataset/synthetic/")
 
-if __name__ == "__main__":
-    etl = StatsBombETL()
-    etl.process_all_lineups()
+def infer_ground_truth_formation(players_gt: List[Dict[str, Any]]) -> Tuple[str, List[int]]:
+    """
+    Suy luận sơ đồ ground-truth (vd: '4-3-3') từ danh sách cầu thủ outfield (loại GK).
+    Giữ thứ tự từ tuyến phòng ngự gần khung thành nhất đến tuyến tấn công xa nhất.
+    """
+    outfield = [p for p in players_gt if p.get("line") != "GK"]
+    if not outfield:
+        return "UNKNOWN", []
+
+    # Nếu có yc chuẩn hóa (0..1 với GK ở gần 1.0 hoặc 0.0), sắp xếp theo độ xa khung thành GK
+    gk_list = [p for p in players_gt if p.get("line") == "GK"]
+    gk_yc = gk_list[0]["yc"] if gk_list else None
+
+    if gk_yc is not None:
+        # Sắp xếp từ gần GK nhất (hàng thủ) -> xa GK nhất (hàng công)
+        outfield_sorted = sorted(outfield, key=lambda p: abs(p["yc"] - gk_yc))
+    else:
+        outfield_sorted = outfield
+
+    # Gom theo line liên tiếp hoặc đếm theo nhóm tuyến DEF -> MID -> FWD
+    line_order = ["DEF", "MID", "FWD"]
+    counts: List[int] = []
+    for line_name in line_order:
+        c = sum(1 for p in outfield_sorted if p.get("line") == line_name)
+        if c > 0:
+            counts.append(c)
+
+    formation_str = "-".join(str(x) for x in counts) if counts else "UNKNOWN"
+    return formation_str, counts
+
+
+def build_ground_truth_record(
+    sample_id: str,
+    match_id: Any,
+    team_id: Any,
+    team_name: str,
+    starting_xi_items: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Tạo bản ghi ground-truth đầy đủ cho một sơ đồ Starting XI.
+    Mỗi phần tử trong starting_xi_items cần có: player_name, jersey_number, position, xc, yc.
+    """
+    players_gt: List[Dict[str, Any]] = []
+    for idx, item in enumerate(starting_xi_items):
+        pos_raw = item.get("position", "")
+        line, role = map_statsbomb_position(pos_raw)
+        players_gt.append({
+            "idx": idx,
+            "player_name": item.get("player_name", ""),
+            "jersey_number": item.get("jersey_number"),
+            "raw_position": pos_raw,
+            "line": line,
+            "role": role,
+            "xc": round(float(item.get("xc", 0.0)), 4),
+            "yc": round(float(item.get("yc", 0.0)), 4),
+        })
+
+    gt_formation, gt_line_counts = infer_ground_truth_formation(players_gt)
+
+    return {
+        "sample_id": sample_id,
+        "match_id": match_id,
+        "team_id": team_id,
+        "team_name": team_name,
+        "expected_nodes": len(players_gt),
+        "gt_formation": gt_formation,
+        "gt_line_counts": gt_line_counts,
+        "players": players_gt,
+    }
+
+
+def save_ground_truth_json(records: List[Dict[str, Any]], output_path: Path) -> Path:
+    """Lưu danh sách ground-truth ra file JSON để đối chiếu trong đánh giá."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(records, f, ensure_ascii=False, indent=2)
+    return output_path
