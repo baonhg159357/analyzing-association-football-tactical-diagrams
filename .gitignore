@@ -21,8 +21,8 @@ models/*.onnx
 *.weights
 
 # Datasets (Quản lý bằng DVC, không đẩy ảnh thô lên Git)
-dataset/
-data/
+# dataset/
+# data/
 data.zip
 
 # DVC local files

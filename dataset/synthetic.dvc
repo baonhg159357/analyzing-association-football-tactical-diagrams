@@ -1,0 +1,6 @@
+outs:
+- md5: cbf811a8b8923c749743a743042b0f4d.dir
+  size: 412326285
+  nfiles: 9998
+  hash: md5
+  path: synthetic
