@@ -16,7 +16,7 @@ runs/
 *.log
 
 # Weights & Models (Quản lý bằng DVC hoặc lưu riêng)
-models/*.pt
+# models/*.pt
 models/*.onnx
 *.weights
 
