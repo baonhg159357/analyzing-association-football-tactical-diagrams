@@ -36,15 +36,19 @@ def _group_by_y(nodes: List[DetectedNode], y_gap_threshold: float = 0.08) -> Lis
         else:
             lines.append([node])
 
-    # Sắp xếp từng tuyến từ trái sang phải theo xc
     for line in lines:
         line.sort(key=lambda n: n.xc)
 
     return lines
 
 
-def _assign_roles_for_line(line_nodes: List[DetectedNode], line_name: str) -> None:
-    """Gán nhãn vai trò tương đối theo vị trí ngang (xc) trong từng tuyến."""
+def _assign_roles_for_line(
+    line_nodes: List[DetectedNode],
+    line_name: str,
+    mid_tier_idx: int = 0,
+    total_mid_tiers: int = 1,
+) -> None:
+    """Gán nhãn tuyến và vai trò tương đối theo vị trí ngang (xc) và chiều sâu tuyến."""
     count = len(line_nodes)
     if line_name == "GK":
         for n in line_nodes:
@@ -55,19 +59,44 @@ def _assign_roles_for_line(line_nodes: List[DetectedNode], line_name: str) -> No
     for idx, n in enumerate(line_nodes):
         n.line = line_name
         if line_name == "DEF":
-            if count >= 4 and idx == 0:
-                n.role = "LB"
-            elif count >= 4 and idx == count - 1:
-                n.role = "RB"
+            if count >= 5:
+                if idx == 0:
+                    n.role = "LWB"
+                elif idx == count - 1:
+                    n.role = "RWB"
+                else:
+                    n.role = "CB"
+            elif count == 4:
+                if idx == 0:
+                    n.role = "LB"
+                elif idx == count - 1:
+                    n.role = "RB"
+                else:
+                    n.role = "CB"
+            elif count == 3:
+                n.role = ["LCB", "CB", "RCB"][idx]
             else:
                 n.role = "CB"
+
         elif line_name == "MID":
-            if count >= 4 and idx == 0:
-                n.role = "LM"
-            elif count >= 4 and idx == count - 1:
-                n.role = "RM"
+            # Sơ đồ có nhiều tuyến tiền vệ (ví dụ 4-2-3-1 có tuyến CDM [2] và tuyến CAM [3])
+            if total_mid_tiers >= 2 and mid_tier_idx == 0:
+                n.role = "CDM"
+            elif total_mid_tiers >= 2 and mid_tier_idx == total_mid_tiers - 1:
+                if count == 3:
+                    n.role = ["LAM", "CAM", "RAM"][idx]
+                elif count == 1:
+                    n.role = "CAM"
+                else:
+                    n.role = "AM"
             else:
-                n.role = "CM"
+                if count >= 4 and idx == 0:
+                    n.role = "LM"
+                elif count >= 4 and idx == count - 1:
+                    n.role = "RM"
+                else:
+                    n.role = "CM"
+
         elif line_name == "FWD":
             if count >= 3 and idx == 0:
                 n.role = "LW"
@@ -119,14 +148,11 @@ def recognize_formation_from_boxes(
             "nodes": [],
         }
 
-    # Tách thủ môn (nếu có ít nhất 1 node ở cực biên)
     ordered_by_y = sorted(nodes, key=lambda n: n.yc, reverse=gk_at_bottom)
     gk_node = ordered_by_y[0]
     outfield_nodes = ordered_by_y[1:]
 
-    # Chuẩn hóa chiều hướng từ hàng thủ (đầu danh sách) -> hàng công (cuối danh sách)
     if gk_at_bottom:
-        # Thủ môn ở dưới (yc lớn), hàng thủ gần thủ môn hơn -> yc giảm dần
         for n in outfield_nodes:
             n.yc = 1.0 - n.yc
 
@@ -134,19 +160,26 @@ def recognize_formation_from_boxes(
     line_counts = [len(line) for line in grouped_lines]
     formation_str = "-".join(str(c) for c in line_counts) if line_counts else "UNKNOWN"
 
-    # Gán tên tuyến từ dưới lên trên: DEF -> MID (các tuyến giữa) -> FWD
     _assign_roles_for_line([gk_node], "GK")
     num_lines = len(grouped_lines)
+    total_mid_tiers = max(num_lines - 2, 1)
+
     for i, line in enumerate(grouped_lines):
         if i == 0:
             line_label = "DEF"
+            _assign_roles_for_line(line, line_label)
         elif i == num_lines - 1 and num_lines >= 2:
             line_label = "FWD"
+            _assign_roles_for_line(line, line_label)
         else:
             line_label = "MID"
-        _assign_roles_for_line(line, line_label)
+            _assign_roles_for_line(
+                line,
+                line_label,
+                mid_tier_idx=i - 1,
+                total_mid_tiers=total_mid_tiers,
+            )
 
-    # Khôi phục yc gốc để trả về kết quả trực quan
     if gk_at_bottom:
         for n in outfield_nodes:
             n.yc = round(1.0 - n.yc, 4)
