@@ -7,7 +7,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 
 
 def reset_splits(images_dir: Path, labels_dir: Path) -> None:
-    """Đưa toàn bộ ảnh/nhãn từ các thư mục split cũ về lại images/ và labels/, đồng thời xóa file .cache."""
+    """Đưa toàn bộ ảnh/nhãn từ các thư mục split cũ (train/val/test) về lại images/ và labels/, đồng thời xóa .cache."""
     for split in ["train", "val", "test"]:
         img_split = images_dir / split
         lbl_split = labels_dir / split
@@ -33,17 +33,13 @@ def migrate_src_dataset_to_root(
     target_images_dir: Path,
     target_labels_dir: Path,
 ) -> int:
-    """
-    Di chuyển toàn bộ cặp ảnh + nhãn hợp lệ từ src/dataset/synthetic/
-    sang dataset/synthetic/ ở thư mục gốc dự án. Trả về số cặp file đã move.
-    """
+    """Di chuyển cặp ảnh + nhãn từ src/dataset/synthetic/ sang dataset/synthetic/ nếu còn sót."""
     legacy_images_dir = legacy_dir / "images"
     legacy_labels_dir = legacy_dir / "labels"
 
     if not legacy_images_dir.exists() or not legacy_labels_dir.exists():
         return 0
 
-    # Gom toàn bộ file nhãn .txt theo tên gốc (stem) để tra cứu nhanh kể cả khi nằm trong subfolder
     label_map = {
         lbl.stem: lbl
         for lbl in legacy_labels_dir.rglob("*.txt")
@@ -59,17 +55,14 @@ def migrate_src_dataset_to_root(
         if lbl_path is None or not lbl_path.exists():
             continue
 
-        # Truyền đích là full file path để ghi đè an toàn nếu file đã tồn tại ở root
         shutil.move(str(img_path), str(target_images_dir / img_path.name))
         shutil.move(str(lbl_path), str(target_labels_dir / lbl_path.name))
         moved_count += 1
 
-    # Dọn dẹp thư mục src/dataset/synthetic nếu đã chuyển hết file
     if moved_count > 0:
         for cache_file in legacy_labels_dir.rglob("*.cache"):
             cache_file.unlink(missing_ok=True)
         shutil.rmtree(legacy_dir, ignore_errors=True)
-        # Nếu thư mục cha src/dataset rỗng thì xóa luôn cho gọn
         if legacy_dir.parent.exists() and not any(legacy_dir.parent.iterdir()):
             legacy_dir.parent.rmdir()
 
@@ -89,10 +82,15 @@ def get_valid_image_names(images_dir: Path, labels_dir: Path) -> list[str]:
 def split_yolo_dataset(
     base_dir: str = "dataset/synthetic",
     legacy_rel_dir: str = "src/dataset/synthetic",
-    train_ratio: float = 0.8,
-    max_samples: int | None = 600,
+    train_ratio: float = 0.70,
+    val_ratio: float = 0.15,
+    test_ratio: float = 0.15,
+    max_samples: int | None = None,
     seed: int = 42,
 ) -> None:
+    if round(train_ratio + val_ratio + test_ratio, 5) != 1.0:
+        raise ValueError("Tổng train_ratio + val_ratio + test_ratio phải bằng 1.0!")
+
     base_path = (PROJECT_ROOT / base_dir).resolve()
     legacy_path = (PROJECT_ROOT / legacy_rel_dir).resolve()
 
@@ -104,30 +102,18 @@ def split_yolo_dataset(
     reset_splits(images_dir, labels_dir)
     all_images = get_valid_image_names(images_dir, labels_dir)
 
-    # Nếu số mẫu ở root chưa đủ max_samples, tự động move dữ liệu từ src/dataset/synthetic sang
-    if (max_samples is not None and len(all_images) < max_samples) or len(all_images) == 0:
-        if legacy_path.exists():
-            print(
-                f"[INFO] Thư mục gốc hiện có {len(all_images)} mẫu (yêu cầu: {max_samples}). "
-                f"Đang tự động move dữ liệu từ '{legacy_path}' sang '{base_path}'..."
-            )
-            moved = migrate_src_dataset_to_root(
-                legacy_dir=legacy_path,
-                target_images_dir=images_dir,
-                target_labels_dir=labels_dir,
-            )
-            print(f"[INFO] Đã move thành công {moved} cặp ảnh + nhãn về thư mục gốc.")
-            all_images = get_valid_image_names(images_dir, labels_dir)
+    if len(all_images) == 0 and legacy_path.exists():
+        moved = migrate_src_dataset_to_root(
+            legacy_dir=legacy_path,
+            target_images_dir=images_dir,
+            target_labels_dir=labels_dir,
+        )
+        print(f"[INFO] Đã move {moved} cặp ảnh + nhãn về thư mục gốc.")
+        all_images = get_valid_image_names(images_dir, labels_dir)
 
     total_available = len(all_images)
     if total_available == 0:
         raise RuntimeError(f"Không tìm thấy cặp ảnh + nhãn hợp lệ nào trong {base_path}!")
-
-    if max_samples is not None and total_available < max_samples:
-        print(
-            f"[CẢNH BÁO] Sau khi đồng bộ vẫn chỉ có {total_available} mẫu "
-            f"(ít hơn mức yêu cầu {max_samples}). Toàn bộ {total_available} mẫu sẽ được sử dụng."
-        )
 
     rng = random.Random(seed)
     rng.shuffle(all_images)
@@ -138,25 +124,47 @@ def split_yolo_dataset(
         else all_images
     )
 
-    for split in ["train", "val"]:
-        (images_dir / split).mkdir(parents=True, exist_ok=True)
-        (labels_dir / split).mkdir(parents=True, exist_ok=True)
+    n_total = len(selected_images)
+    n_train = int(n_total * train_ratio)
 
-    split_idx = int(len(selected_images) * train_ratio)
-    train_images = selected_images[:split_idx]
-    val_images = selected_images[split_idx:]
+    if test_ratio > 0:
+        n_val = int(n_total * val_ratio)
+        train_images = selected_images[:n_train]
+        val_images = selected_images[n_train : n_train + n_val]
+        test_images = selected_images[n_train + n_val :]
+    else:
+        train_images = selected_images[:n_train]
+        val_images = selected_images[n_train:]
+        test_images = []
 
-    for split_name, img_list in [("train", train_images), ("val", val_images)]:
+    splits = [("train", train_images), ("val", val_images)]
+    if test_images:
+        splits.append(("test", test_images))
+
+    for split_name, img_list in splits:
+        (images_dir / split_name).mkdir(parents=True, exist_ok=True)
+        (labels_dir / split_name).mkdir(parents=True, exist_ok=True)
+
         for img_name in img_list:
             stem = Path(img_name).stem
             shutil.move(str(images_dir / img_name), str(images_dir / split_name / img_name))
             shutil.move(str(labels_dir / f"{stem}.txt"), str(labels_dir / split_name / f"{stem}.txt"))
 
     print(f"Thư mục dataset: {base_path}")
-    print(f"Tổng số mẫu được chọn: {len(selected_images)} / {total_available} mẫu khả dụng")
-    print(f" - Train: {len(train_images)} mẫu")
-    print(f" - Val:   {len(val_images)} mẫu")
+    print(f"Tổng số mẫu đã chia: {n_total} / {total_available} mẫu khả dụng")
+    print(f" - Train ({train_ratio:.0%}): {len(train_images)} mẫu")
+    print(f" - Val   ({val_ratio:.0%}): {len(val_images)} mẫu")
+    if test_images:
+        print(f" - Test  ({test_ratio:.0%}): {len(test_images)} mẫu")
 
 
 if __name__ == "__main__":
-    split_yolo_dataset(base_dir="dataset/synthetic", train_ratio=0.8, max_samples=600, seed=42)
+    # Chia toàn bộ dataset (max_samples=None) theo tỷ lệ 70% train / 15% val / 15% test
+    split_yolo_dataset(
+        base_dir="dataset/synthetic",
+        train_ratio=0.70,
+        val_ratio=0.15,
+        test_ratio=0.15,
+        max_samples=None,
+        seed=42,
+    )

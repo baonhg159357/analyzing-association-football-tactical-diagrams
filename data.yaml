@@ -1,9 +1,10 @@
 # Đường dẫn gốc tới bộ dataset synthetic
 path: dataset/synthetic
 
-# Đường dẫn tương đối tới thư mục ảnh train và val
+# Đường dẫn tương đối tới thư mục ảnh train, val và test
 train: images/train
 val: images/val
+test: images/test
 
 # Số lượng class
 nc: 1
