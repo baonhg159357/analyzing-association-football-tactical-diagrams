@@ -1,0 +1,11 @@
+services:
+  tactical-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: football-tactical-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../models:/app/models:ro
+    restart: unless-stopped
