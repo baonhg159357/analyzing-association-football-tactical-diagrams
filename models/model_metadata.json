@@ -1,7 +1,7 @@
 {
-  "run_name": "full_4999_samples",
-  "saved_at": "2026-12-10 17:14:04",
-  "source_weights": "runs/detect/models/full_4999_samples/weights/best.pt",
+  "run_name": "full_starting_xi",
+  "saved_at": "2026-12-11 15:46:33",
+  "source_weights": "models/full_starting_xi/weights/best.pt",
   "canonical_model": "models/best.pt",
   "metrics": {
     "best_epoch": 4,

@@ -5,6 +5,8 @@ import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
+
+import torch
 from ultralytics import YOLO
 
 try:
@@ -24,6 +26,21 @@ def get_project_root() -> Path:
         if (candidate / "data.yaml").exists():
             return candidate
     return project_root
+
+
+def resolve_device(preferred_device: str = "auto") -> str:
+    """Kiểm tra GPU CUDA khả dụng; tự động fallback sang CPU nếu mất kết nối driver."""
+    if preferred_device != "auto":
+        return preferred_device
+
+    if torch.cuda.is_available():
+        gpu_name = torch.cuda.get_device_name(0)
+        vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+        print(f"[DEVICE] Sử dụng GPU CUDA:0 -> {gpu_name} ({vram_gb:.1f} GB VRAM)")
+        return "0"
+
+    print("[DEVICE WARN] Không phát hiện CUDA GPU, chuyển sang chạy trên CPU.")
+    return "cpu"
 
 
 def find_latest_run_dir(project_root: Path) -> Path:
@@ -68,7 +85,7 @@ def extract_best_metrics(save_dir: Path) -> dict:
 
 
 def track_file_with_dvc(target_path: Path, project_root: Path) -> None:
-    """Track file artifact bằng DVC (không dùng cờ --no-check)."""
+    """Track file artifact bằng DVC."""
     if not (project_root / ".dvc").exists():
         print("[WARN] Chưa khởi tạo DVC (.dvc không tồn tại). Bỏ qua bước dvc add.")
         return
@@ -95,14 +112,14 @@ def track_file_with_dvc(target_path: Path, project_root: Path) -> None:
 def save_and_track_model(
     save_dir: Path | None = None,
     project_root: Path | None = None,
-    export_onnx: bool = False,
+    export_onnx: bool = True,
     imgsz: int = 640,
     track_dvc: bool = True,
 ) -> Path:
     """
     Lưu trữ, gắn phiên bản, xuất metadata và track DVC cho model sau khi train:
       1. Copy weights/best.pt -> models/best.pt (bản chuẩn phục vụ inference/API).
-      2. Copy weights/best.pt -> models/<run_name>_best.pt (bản lưu vết từng thí nghiệm).
+      2. Copy weights/best.pt -> models/<run_name>_best.pt (bản lưu vết thí nghiệm).
       3. Xuất models/model_metadata.json lưu thông tin run & metrics.
       4. (Tùy chọn) Export sang ONNX (models/best.onnx) để tối ưu deploy.
       5. Chạy `dvc add` cho models/best.pt (và models/best.onnx nếu có).
@@ -126,7 +143,6 @@ def save_and_track_model(
     print(f"[SAVE] Đã lưu model chuẩn:    {canonical_pt}")
     print(f"[SAVE] Đã lưu bản thí nghiệm: {versioned_pt}")
 
-    # Lưu metadata để phục vụ truy xuất nguồn gốc (Model Lineage)
     metrics = extract_best_metrics(run_dir)
     metadata = {
         "run_name": run_name,
@@ -141,14 +157,15 @@ def save_and_track_model(
     metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[SAVE] Đã xuất metadata:      {metadata_path}")
 
-    # Tùy chọn export ONNX cho môi trường production / Docker
     onnx_path: Path | None = None
     if export_onnx:
-        exported = YOLO(str(canonical_pt)).export(format="onnx", imgsz=imgsz, simplify=False)
-        onnx_path = Path(exported)
-        print(f"[EXPORT] Đã xuất ONNX:        {onnx_path}")
+        try:
+            exported = YOLO(str(canonical_pt)).export(format="onnx", imgsz=imgsz, simplify=False)
+            onnx_path = Path(exported)
+            print(f"[EXPORT] Đã xuất ONNX:        {onnx_path}")
+        except Exception as exc:
+            print(f"[EXPORT WARN] Bỏ qua xuất ONNX do lỗi: {exc}")
 
-    # Track bằng DVC
     if track_dvc:
         track_file_with_dvc(canonical_pt, root)
         if onnx_path and onnx_path.exists():
@@ -164,14 +181,21 @@ def train_model(
     imgsz: int = 640,
     batch: int = 8,
     workers: int = 0,
-    run_name: str = "full_4999_samples",
+    device: str = "auto",
+    run_name: str = "full_starting_xi",
     export_onnx: bool = True,
 ):
     project_root = get_project_root()
     os.chdir(project_root)
 
+    selected_device = resolve_device(device)
     abs_project_dir = (project_root / "models").resolve()
     abs_data_yaml = (project_root / data_yaml).resolve()
+
+    print(
+        f"[CONFIG] run_name={run_name} | epochs={epochs} | batch={batch} | "
+        f"imgsz={imgsz} | workers={workers} | device={selected_device}"
+    )
 
     model = YOLO(model_name)
     results = model.train(
@@ -180,6 +204,7 @@ def train_model(
         imgsz=imgsz,
         batch=batch,
         workers=workers,
+        device=selected_device,
         project=str(abs_project_dir),
         name=run_name,
     )
@@ -196,10 +221,12 @@ def train_model(
     )
 
     # 2. Xuất báo cáo huấn luyện (.txt & .docx)
+    docs_dir = project_root / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
     generate_training_report(
         run_dir=str(save_dir),
-        output_txt=str(project_root / "docs" / f"{save_dir.name}_report.txt"),
-        output_docx=str(project_root / "docs" / f"{save_dir.name}_report.docx"),
+        output_txt=str(docs_dir / f"{save_dir.name}_report.txt"),
+        output_docx=str(docs_dir / f"{save_dir.name}_report.docx"),
     )
 
 
